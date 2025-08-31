@@ -1,0 +1,15 @@
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;margin:0;padding:0;background:#0f172a;color:#e2e8f0}
+.container{max-width:900px;margin:32px auto;padding:0 16px}
+h1{margin:0 0 12px}
+.controls{display:flex;gap:8px;align-items:center;margin:12px 0 20px}
+.controls input{width:80px;padding:6px 8px;border-radius:6px;border:1px solid #334155;background:#0b1220;color:#e2e8f0}
+.controls button{padding:8px 12px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#e2e8f0;cursor:pointer}
+.controls button:disabled{opacity:.5;cursor:not-allowed}
+.piano{position:relative;display:flex;gap:2px;height:220px;background:#111827;padding:12px;border-radius:12px;border:1px solid #334155}
+.key{position:relative}
+.white{width:80px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;height:100%}
+.white.down{background:#e2e8f0}
+.black{position:absolute;left:60px;width:40px;height:120px;background:#111827;border:1px solid #334155;border-radius:6px;top:0;z-index:2}
+.black.down{background:#0b1220}
+#status{margin-top:10px;min-height:24px}
+#download{margin-top:8px}

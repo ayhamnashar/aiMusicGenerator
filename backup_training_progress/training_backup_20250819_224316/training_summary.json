@@ -1,0 +1,10 @@
+{
+  "timestamp": "20250819_224316",
+  "date": "2025-08-19T22:43:16.273586",
+  "models": [
+    "attention_lstm_best_model.pt",
+    "baseline_best_model.pt",
+    "optimized_lstm_best_model.pt"
+  ],
+  "notes": "Early stopping likely occurred; models saved at optimal epochs."
+}

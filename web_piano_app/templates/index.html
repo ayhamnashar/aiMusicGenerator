@@ -1,0 +1,374 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Two-Octave Piano</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="container">
+  <h1>🎹 Two-Octave Piano</h1>
+  <p>Click keys or use your keyboard. Both octaves are mapped: untere Reihe Z X C V B N M (mit S D G H J für schwarze), obere Reihe E R T Y U I O P (mit 3 4 7 8 9 für schwarze).</p>
+
+    <div class="controls">
+      <label>Model:
+        <select id="modelKey">
+          {% if models and models|length > 0 %}
+            {% for m in models %}
+            <option value="{{ m.key }}" {% if loop.first %}selected{% endif %}>{{ m.name }}</option>
+            {% endfor %}
+          {% else %}
+            <option value="baseline" selected>Baseline</option>
+          {% endif %}
+        </select>
+      </label>
+  <label>Continue (beats): <input type="number" id="contBeats" value="16" min="0" max="64" step="1"></label>
+  <button id="recordBtn">● Record</button>
+  <button id="stopBtn" disabled>■ Stop</button>
+  <button id="clearBtn">⟲ Clear</button>
+  <button id="panicBtn" title="All Notes Off">☇ Panic</button>
+  <button id="saveBtn" disabled>💾 Save as MIDI</button>
+    </div>
+
+    <div id="piano" class="piano"></div>
+
+    <div id="status"></div>
+    <div id="download"></div>
+
+    <noscript>
+      <p>Please enable JavaScript to use the piano.</p>
+    </noscript>
+  </div>
+
+  <script>
+    // Key layout and mapping
+    const whiteKeys = [60,62,64,65,67,69,71,72,74,76,77,79,81,83,84]; // C4..C6 naturals
+    const blackKeys = {61:'C#4',63:'D#4',66:'F#4',68:'G#4',70:'A#4',73:'C#5',75:'D#5',78:'F#5',80:'G#5',82:'A#5'};
+    // Two-octave keyboard mapping (en-US layout typical)
+    // Lower octave: Z X C V B N M (whites), S D G H J (blacks)
+    const lowerMap = {
+      'z':60, 's':61, 'x':62, 'd':63, 'c':64, 'v':65, 'g':66, 'b':67, 'h':68, 'n':69, 'j':70, 'm':71
+    };
+    // Upper octave shifted right: E R T Y U I O P (whites), 3 4 7 8 9 (blacks); rightmost note is P
+    const upperMap = {
+      'e':72, '3':73, 'r':74, '4':75, 't':76, 'y':77, '7':78, 'u':79, '8':80, 'i':81, '9':82, 'o':83, 'p':84
+    };
+    const keyPitch = new Map(); // keyboard key -> pitch pressed
+
+    // State
+    let isRecording = false;
+    let startBeat = 0;
+    let active = new Map(); // pitch -> start beat (only for recording)
+    let pressed = new Set(); // currently down pitches
+    let events = []; // recorded events
+
+  const piano = document.getElementById('piano');
+  const downPointers = new Map(); // pointerId -> pitch
+
+    function renderPiano(){
+      piano.innerHTML = '';
+      whiteKeys.forEach((p)=>{
+        const key = document.createElement('div');
+        key.className = 'white key';
+        key.dataset.pitch = p;
+        key.addEventListener('pointerdown', (e)=>{
+          if (e.pointerType==='mouse' && e.button!==0) return;
+          e.preventDefault(); ensureAudio();
+          try{ key.setPointerCapture(e.pointerId); }catch(_e){}
+          const prev = downPointers.get(e.pointerId);
+          if (prev != null && prev !== p) { try{ noteOff(prev); }catch(_e){} }
+          downPointers.set(e.pointerId, p);
+          noteOn(p);
+        });
+        key.addEventListener('pointerup', (e)=>{
+          const held = downPointers.get(e.pointerId);
+          if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+          else { noteOff(p); }
+        });
+        key.addEventListener('pointercancel', (e)=>{
+          const held = downPointers.get(e.pointerId);
+          if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+          else { noteOff(p); }
+        });
+        key.addEventListener('lostpointercapture', (e)=>{
+          const held = downPointers.get(e.pointerId);
+          if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+          else { noteOff(p); }
+        });
+        key.addEventListener('dblclick', (e)=>{ e.preventDefault(); });
+        piano.appendChild(key);
+        const next = p+1;
+        if (blackKeys[next]){
+          const bk = document.createElement('div');
+          bk.className = 'black key';
+          bk.dataset.pitch = next;
+          bk.addEventListener('pointerdown', (e)=>{
+            if (e.pointerType==='mouse' && e.button!==0) return;
+            e.preventDefault(); ensureAudio();
+            try{ bk.setPointerCapture(e.pointerId); }catch(_e){}
+            const prev = downPointers.get(e.pointerId);
+            if (prev != null && prev !== next) { try{ noteOff(prev); }catch(_e){} }
+            downPointers.set(e.pointerId, next);
+            noteOn(next);
+          });
+          bk.addEventListener('pointerup', (e)=>{
+            const held = downPointers.get(e.pointerId);
+            if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+            else { noteOff(next); }
+          });
+          bk.addEventListener('pointercancel', (e)=>{
+            const held = downPointers.get(e.pointerId);
+            if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+            else { noteOff(next); }
+          });
+          bk.addEventListener('lostpointercapture', (e)=>{
+            const held = downPointers.get(e.pointerId);
+            if (held != null) { noteOff(held); downPointers.delete(e.pointerId); }
+            else { noteOff(next); }
+          });
+          bk.addEventListener('dblclick', (e)=>{ e.preventDefault(); });
+          key.appendChild(bk);
+        }
+      });
+    }
+    renderPiano();
+
+    function currentBeat(){
+      const bpmEl = document.getElementById('bpm');
+      const bpm = bpmEl ? (parseFloat(bpmEl.value)||120) : 120;
+      const now = performance.now();
+      return (now - startBeat) / 1000 * (bpm/60);
+    }
+
+    function noteOn(pitch){
+      // Handle double-click + hold by retriggering cleanly if already down
+      if (pressed.has(pitch)) {
+        try { noteOff(pitch); } catch(_e){}
+      }
+      const keyEl = [...document.querySelectorAll(`[data-pitch="${pitch}"]`)].pop();
+      if (keyEl) keyEl.classList.add('down');
+      if (isRecording){ active.set(pitch, currentBeat()); }
+      pressed.add(pitch);
+      startPiano(pitch);
+    }
+
+    function noteOff(pitch){
+      const keyEl = [...document.querySelectorAll(`[data-pitch="${pitch}"]`)].pop();
+      if (keyEl) keyEl.classList.remove('down');
+      stopPiano(pitch);
+      if (pressed.has(pitch)) pressed.delete(pitch);
+      if (isRecording && active.has(pitch)){
+        const s = active.get(pitch);
+        const e = currentBeat();
+        if (e > s) events.push({pitch, start:s, end:e});
+        active.delete(pitch);
+      }
+    }
+
+    // Keyboard support
+    document.addEventListener('keydown', (e)=>{
+      if (e.repeat) return;
+      const k = e.key.toLowerCase();
+      const pitch = lowerMap[k] ?? upperMap[k];
+      if (pitch != null) {
+        e.preventDefault();
+        ensureAudio();
+        noteOn(pitch);
+        keyPitch.set(k, pitch);
+      }
+    });
+    document.addEventListener('keyup', (e)=>{
+      const k = e.key.toLowerCase();
+      const stored = keyPitch.get(k);
+      if (stored != null) {
+        noteOff(stored);
+        keyPitch.delete(k);
+      }
+    });
+
+  // Global releases to avoid stuck notes
+    function releaseAll(){
+      const toRelease = Array.from(pressed);
+      toRelease.forEach(p=>noteOff(p));
+      // Also stop any stray voices not tracked in pressed
+      Array.from(voices.keys()).forEach(p=>{
+        if (!pressed.has(p)) {
+          try { stopPiano(p); } catch(_){}
+        }
+      });
+      downPointers.clear();
+    }
+  document.addEventListener('pointerup', releaseAll);
+  document.addEventListener('pointercancel', releaseAll);
+  document.addEventListener('pointerleave', releaseAll);
+  window.addEventListener('blur', ()=>{ releaseAll(); keyPitch.clear(); downPointers.clear(); });
+  document.addEventListener('visibilitychange', ()=>{ if (document.hidden) { releaseAll(); keyPitch.clear(); downPointers.clear(); } });
+  piano.addEventListener('mouseleave', releaseAll);
+  piano.addEventListener('contextmenu', (e)=>{ e.preventDefault(); });
+  piano.addEventListener('dragstart', (e)=>{ e.preventDefault(); });
+  piano.addEventListener('selectstart', (e)=>{ e.preventDefault(); });
+
+    // WebAudio piano-like synth
+    const ctx = new (window.AudioContext||window.webkitAudioContext)();
+    async function ensureAudio(){ if (ctx.state==='suspended'){ try{ await ctx.resume(); }catch(_e){} } }
+  const voices = new Map(); // pitch -> {osc1,osc2,gain,lp}
+  const voiceStart = new Map(); // pitch -> perf.now when started
+  const autoTimers = new Map(); // pitch -> timeout id
+  const MAX_NOTE_MS = 4000; // hard safety cap per note
+
+    function startPiano(pitch){
+      if (voices.has(pitch)) { try { stopPiano(pitch); } catch(_e){} }
+      const now = ctx.currentTime;
+      const freq = 440 * Math.pow(2, (pitch-69)/12);
+  const osc1 = ctx.createOscillator();
+  const osc2 = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const lp = ctx.createBiquadFilter();
+      osc1.type = 'triangle'; osc2.type = 'sine';
+      osc1.frequency.value = freq; osc2.frequency.value = freq * 1.002;
+      lp.type = 'lowpass'; lp.frequency.setValueAtTime(Math.min(600 + (pitch-60)*80, 4000), now); lp.Q.setValueAtTime(0.7, now);
+      gain.gain.setValueAtTime(0.0, now);
+      const attack = 0.005, decay = 0.15, sustain = 0.08;
+      gain.gain.linearRampToValueAtTime(0.22, now + attack);
+      gain.gain.linearRampToValueAtTime(sustain, now + attack + decay);
+      osc1.connect(gain); osc2.connect(gain); gain.connect(lp); lp.connect(ctx.destination);
+    osc1.start(); osc2.start();
+  const voice = {osc1, osc2, gain, lp};
+  voices.set(pitch, voice);
+  voiceStart.set(pitch, performance.now());
+  // hard auto-release timer to prevent indefinite sustains
+  if (autoTimers.has(pitch)) { try { clearTimeout(autoTimers.get(pitch)); } catch(_){} }
+  const t = setTimeout(()=>{ if (voices.has(pitch)) noteOff(pitch); }, MAX_NOTE_MS);
+  autoTimers.set(pitch, t);
+    }
+
+    function stopPiano(pitch){
+      const v = voices.get(pitch);
+      if (!v) return;
+      const now = ctx.currentTime;
+      try {
+        const g = v.gain.gain;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(g.value, now);
+        g.linearRampToValueAtTime(0.0001, now + 0.25);
+        v.osc1.stop(now + 0.3);
+        v.osc2.stop(now + 0.3);
+      } catch(_e) {}
+  try { if (autoTimers.has(pitch)) { clearTimeout(autoTimers.get(pitch)); autoTimers.delete(pitch); } } catch(_){}
+      setTimeout(()=>{
+        // Only delete if the same voice object is still current
+        if (voices.get(pitch) === v) {
+          voices.delete(pitch);
+          voiceStart.delete(pitch);
+        }
+      }, 350);
+    }
+
+    // Watchdog to kill any voices that exceed caps
+    setInterval(()=>{
+      const now = performance.now();
+      voices.forEach((_v, p)=>{
+        const st = voiceStart.get(p) || now;
+        if ((now - st) > (MAX_NOTE_MS + 1000)) {
+          try { stopPiano(p); } catch(_){}
+        }
+      });
+    }, 1500);
+
+    // Controls
+    const status = document.getElementById('status');
+    const download = document.getElementById('download');
+    const recordBtn = document.getElementById('recordBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const saveBtn = document.getElementById('saveBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const panicBtn = document.getElementById('panicBtn');
+    const contBeats = document.getElementById('contBeats');
+    const modelKey = document.getElementById('modelKey');
+
+    recordBtn.onclick = ()=>{
+      releaseAll();
+      events = []; active.clear();
+      isRecording = true;
+      startBeat = performance.now();
+      recordBtn.disabled = true;
+      stopBtn.disabled = false;
+      saveBtn.disabled = true;
+      status.textContent = 'Recording...';
+    };
+
+    stopBtn.onclick = ()=>{
+      isRecording = false;
+      recordBtn.disabled = false;
+      stopBtn.disabled = true;
+      saveBtn.disabled = events.length===0;
+      releaseAll();
+      status.textContent = `Recorded ${events.length} notes.`;
+    };
+
+    clearBtn.onclick = ()=>{
+      events = []; active.clear();
+      saveBtn.disabled = true;
+      releaseAll();
+      status.textContent = 'Cleared.';
+      download.innerHTML = '';
+    };
+
+    function hardKillAllVoices(){
+      try {
+        voices.forEach((v, pitch)=>{
+          try {
+            v.gain.gain.cancelScheduledValues(ctx.currentTime);
+            v.gain.gain.setValueAtTime(0.0, ctx.currentTime);
+            v.osc1.stop(); v.osc2.stop();
+          } catch(_){}
+        });
+      } catch(_){}
+      voices.clear();
+      autoTimers.forEach((id)=>{ try{ clearTimeout(id); }catch(_){} });
+      autoTimers.clear();
+      pressed.clear(); active.clear();
+      document.querySelectorAll('.key.down').forEach(el=>el.classList.remove('down'));
+    }
+    panicBtn.onclick = ()=>{
+      hardKillAllVoices();
+      status.textContent = 'All notes off.';
+    };
+    document.addEventListener('keydown', (e)=>{
+      if (e.key === 'Escape') { e.preventDefault(); hardKillAllVoices(); status.textContent = 'All notes off.'; }
+    });
+
+    saveBtn.onclick = async ()=>{
+      status.textContent = 'Saving...';
+      try{
+        releaseAll();
+    const res = await fetch('/save',{
+          method:'POST', headers:{'Content-Type':'application/json'},
+          body: JSON.stringify({
+            notes: events,
+      // bpm omitted; backend will use default or internal style
+            continue_beats: parseFloat(contBeats.value)||16,
+            model_key: modelKey.value
+          })
+        });
+        const data = await res.json();
+        if (data.status==='ok'){
+          const added = (typeof data.notes_added==='number') ? ` (added ${data.notes_added} notes)` : '';
+          const picked = data.selected_model ? ` [model: ${data.selected_model}]` : '';
+          status.textContent = 'Saved!' + added + picked;
+          if (data.midi_path){
+            download.innerHTML = `<a href="${data.midi_path}">Download MIDI</a>`;
+          } else if (data.json_path){
+            download.innerHTML = `<a href="${data.json_path}">Download JSON</a> (pretty_midi not installed)`;
+          }
+        } else {
+          status.textContent = 'Error: '+(data.message||'Unknown');
+        }
+      }catch(err){
+        status.textContent = 'Error: '+err.message;
+      }
+    };
+  </script>
+</body>
+</html>
